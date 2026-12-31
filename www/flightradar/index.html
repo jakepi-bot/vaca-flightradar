@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#05070d">
+<title>Flight Radar</title>
+<style>
+ *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+ html,body{margin:0;height:100%;background:#05070d;color:#e8eefc;overflow:hidden;
+   font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+ #wrap{position:relative;width:100vw;height:100vh;overflow:hidden}
+ canvas{display:block;width:100%;height:100%;touch-action:none}
+ .btn{position:absolute;display:flex;align-items:center;justify-content:center;gap:10px;
+   background:rgba(12,22,44,.84);border:1px solid rgba(120,190,255,.3);border-radius:16px;
+   color:#dbe9ff;font-size:19px;font-weight:600;padding:14px 20px;cursor:pointer;
+   backdrop-filter:blur(6px);transition:background .15s,border-color .15s,transform .08s}
+ .btn:hover{background:rgba(24,44,80,.92);border-color:rgba(120,190,255,.62)}
+ .btn:active{transform:scale(.97)}
+ #home{left:18px;top:18px;min-width:132px}
+ #home svg{width:26px;height:26px;stroke:#8fe3ff;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+ #radiusCtl{left:16px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;gap:10px;padding:10px}
+ #radiusCtl .rbtn{width:52px;height:52px;border-radius:13px;display:flex;align-items:center;justify-content:center;
+   background:rgba(30,52,92,.85);border:1px solid rgba(120,190,255,.28);cursor:pointer;font-size:28px;
+   line-height:1;color:#cfe4ff}
+ #radiusCtl .rbtn:active{background:rgba(44,74,124,.95)}
+ #rval{min-width:92px;text-align:center;font-variant-numeric:tabular-nums;font-size:22px;font-weight:700;color:#8fe3ff}
+ #status{position:absolute;left:18px;bottom:16px;font-size:16px;color:#93a9cb;display:flex;gap:18px;align-items:center;
+   background:rgba(8,14,28,.78);padding:10px 16px;border-radius:12px;
+   border:1px solid rgba(120,190,255,.16);font-variant-numeric:tabular-nums}
+ #status b{color:#d7e8ff;font-weight:700}
+ #idle.warn{color:#ffca6b}
+ #idle.done{color:#7ee0a0}
+ #legend{position:absolute;left:18px;bottom:64px;font-size:14px;color:#8ba2c2;display:flex;gap:18px}
+ .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px;vertical-align:middle}
+ #detail{position:absolute;right:18px;bottom:16px;width:390px;background:rgba(9,16,32,.95);
+   border:1px solid rgba(120,190,255,.3);border-radius:18px;padding:18px 20px;font-size:16px;display:none;
+   box-shadow:0 16px 50px rgba(0,0,0,.6)}
+ #detail h3{margin:0 0 3px;font-size:24px;letter-spacing:.05em;color:#fff}
+ #detail .sub{color:#8299ba;font-size:15px;margin-bottom:12px}
+ #detail table{width:100%;border-collapse:collapse;table-layout:fixed}
+ #detail td{padding:4px 0;color:#a9bdd8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:top}
+ #detail td+td{text-align:right;color:#eaf2ff;font-variant-numeric:tabular-nums;font-weight:700;white-space:normal;overflow-wrap:anywhere;width:56%}
+ #detail td:first-child{width:44%}
+ #detail .x{position:absolute;right:14px;top:10px;color:#6b81a3;cursor:pointer;font-size:24px;line-height:1;padding:6px}
+ #banner{position:absolute;left:50%;top:18px;transform:translateX(-50%);font-size:15px;color:#ffb4a2;
+   background:rgba(60,18,18,.9);padding:10px 18px;border-radius:12px;border:1px solid rgba(255,140,120,.35);display:none}
+ #overlay{position:absolute;inset:0;background:rgba(4,7,14,.86);display:none;align-items:center;justify-content:center;
+   font-size:26px;color:#9fe6c0;flex-direction:column;gap:14px}
+ #overlay small{font-size:16px;color:#7f95b6}
+</style></head>
+<body><div id="wrap">
+<canvas id="c"></canvas>
+<div class="btn" id="home"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V21h13V9.5"/><path d="M10 21v-6h4v6"/></svg>Home</div>
+<div class="btn" id="radiusCtl"><div class="rbtn" id="rminus">&minus;</div><div id="rval">25 mi</div><div class="rbtn" id="rplus">+</div></div>
+<div id="legend"><span><span class="dot" style="background:#7ee0ff"></span>&lt;5k ft</span>
+ <span><span class="dot" style="background:#9cf58c"></span>5-15k</span>
+ <span><span class="dot" style="background:#ffd479"></span>15-25k</span>
+ <span><span class="dot" style="background:#ff9d7a"></span>&gt;25k</span></div>
+<div id="status"><span><b id="cnt">0</b> targets</span><span id="feedline">connecting…</span><span id="idle">auto-home 2:00</span></div>
+<div id="detail"><div class="x" id="dx">&times;</div><h3 id="dcs">&mdash;</h3><div class="sub" id="dsub"></div><table id="dt"></table></div>
+<div id="banner"></div>
+<div id="overlay"><div>&#8962; Returning home</div><small>radar idle for 2 minutes</small></div>
+</div>
+<script>
+"use strict";
+const RANGES=[10,15,25,35,50,75,100];   // index 2 = 25 mi default
+const DEBUG=/[?&]debug=1/.test(location.search);
+const IDLE_MS=120000;
+let HOME_LAT=null, HOME_LON=null, MI_LON=null, HOME_PATH='/view-assist/home';
+const MI_LAT=69.055;
+let radius=+(localStorage.getItem('radar_radius')||25);
+if(!RANGES.includes(radius)) radius=25;
+let radiusIdx=RANGES.indexOf(radius);
+let viewScale=1, sel=null, lastTouch=Date.now(), navSent=false, feedFail=0, lastOk=0, pollTimer=null;
+const targets=new Map();     // hex -> {x,y,tx,ty,data}
+const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+let W=0,H=0,DPR=Math.min(window.devicePixelRatio||1,2);
+const $=id=>document.getElementById(id);
+
+function resize(){
+  const r=cv.getBoundingClientRect(); W=r.width; H=r.height;
+  cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR); ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener('resize',resize);
+
+// ── feed ────────────────────────────────────────────────────────────────
+function setHome(lat,lon){
+  lat=Number(lat); lon=Number(lon);
+  if(!Number.isFinite(lat)||!Number.isFinite(lon)) return false;
+  if(lat<-90||lat>90||lon<-180||lon>180) return false;
+  HOME_LAT=lat; HOME_LON=lon;
+  MI_LON=69.172*Math.cos(HOME_LAT*Math.PI/180);
+  return true;
+}
+
+function project(lat,lon){ return {x:(lon-HOME_LON)*MI_LON, y:(lat-HOME_LAT)*MI_LAT}; }
+
+async function loadConfig(){
+  try{
+    const r=await fetch('/api/flightradar/config',{cache:'no-store'});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const c=await r.json();
+    if(!setHome(c.latitude,c.longitude)) throw new Error('invalid home coordinates');
+    if(typeof c.nav_home_path==='string' && c.nav_home_path.startsWith('/')) HOME_PATH=c.nav_home_path;
+    return true;
+  }catch(e){
+    $('banner').textContent='config unavailable — retrying ('+e.message+')';
+    $('banner').style.display='block';
+    return false;
+  }
+}
+
+async function poll(){
+  if(document.hidden||HOME_LAT===null) return;
+  try{
+    const r=await fetch('/api/flightradar/flights?r='+radius,{cache:'no-store'});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const d=await r.json();
+    feedFail=0; lastOk=Date.now(); $('banner').style.display='none';
+    applyFeed(d);
+  }catch(e){
+    feedFail++;
+    $('banner').textContent='feed offline — retrying ('+e.message+')';
+    $('banner').style.display='block';
+  }
+}
+
+function applyFeed(d){
+  if(Array.isArray(d.home)&&d.home.length===2) setHome(d.home[0],d.home[1]);
+  const seen=new Set();
+  for(const p of d.planes||[]){
+    if(p.lat==null||HOME_LAT===null) continue;
+    const q=project(p.lat,p.lon); seen.add(p.hex);
+    const t=targets.get(p.hex);
+    if(t){ t.tx=q.x; t.ty=q.y; t.data=p; t.ts=Date.now(); }
+    else targets.set(p.hex,{x:q.x,y:q.y,tx:q.x,ty:q.y,data:p,ts:Date.now()});
+  }
+  for(const k of [...targets.keys()]) if(!seen.has(k)) targets.delete(k);
+  $('cnt').textContent=targets.size;
+  const age=d.age_s==null?'–':Math.round(d.age_s)+'s';
+  const q=d.quota||{};
+  let feed='snapshot '+age+' ago';
+  if(q.source_remaining!=null) feed+=' · '+q.source_remaining+' req left';
+  if(d.poll_s) feed+=' · '+d.poll_s+'s';
+  if(d.source&&d.source!=='adsb.lol') feed+=' · via '+d.source;
+  if(d.error) feed+=' · '+d.error;
+  $('feedline').textContent=feed;
+}
+async function beat(){ /* polling is the heartbeat: the HA watchdog watches /flights */ }
+
+// ── nav ─────────────────────────────────────────────────────────────────
+async function goHome(reason){
+  if(navSent) return; navSent=true;
+  $('overlay').style.display='flex';
+  try{ await fetch('/api/flightradar/nav',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({path:HOME_PATH,reason:reason})}); }catch(e){}
+  if(pollTimer) clearInterval(pollTimer);
+  pollTimer=null;
+}
+$('home').addEventListener('click',e=>{ e.stopPropagation(); touched(); goHome('home-button'); });
+$('overlay').addEventListener('click',()=>{ navSent=false; $('overlay').style.display='none'; touched(); });
+
+function setRadius(delta){
+  // delta -1 = zoom in (smaller radius), +1 = zoom out (bigger radius)
+  radiusIdx=Math.max(0,Math.min(RANGES.length-1,radiusIdx+delta));
+  radius=RANGES[radiusIdx];
+  localStorage.setItem('radar_radius',radius);
+  $('rval').textContent=radius+' mi';
+  targets.clear(); sel=null; $('detail').style.display='none';
+  touched(); poll();
+  setTimeout(poll, 2600);   // the server refetches on a zoom; pick it up quickly
+}
+$('rplus').addEventListener('click',e=>{e.stopPropagation();setRadius(-1);});   // + zooms in
+$('rminus').addEventListener('click',e=>{e.stopPropagation();setRadius(1);});   // - zooms out
+$('dx').addEventListener('click',e=>{e.stopPropagation();sel=null;$('detail').style.display='none';});
+
+// ── idle ────────────────────────────────────────────────────────────────
+function touched(){
+  if(navSent) return;
+  lastTouch=Date.now();
+}
+['pointerdown','touchstart','wheel','keydown'].forEach(ev=>
+  window.addEventListener(ev,touched,{passive:true}));
+
+setInterval(()=>{
+  if(navSent) return;
+  const left=Math.max(0,IDLE_MS-(Date.now()-lastTouch));
+  const el=$('idle'), m=Math.floor(left/60000), s=Math.floor(left%60000/1000);
+  el.textContent='auto-home '+m+':'+String(s).padStart(2,'0');
+  el.className=left<20000?'warn':'';
+  if(left<=0){ el.textContent='auto-home now'; el.className='done'; goHome('idle'); }
+},250);
+
+// ── render ──────────────────────────────────────────────────────────────
+function altColor(p){
+  if(p.ground) return '#8a9ab5';
+  if(p.alt<5000) return '#7ee0ff';
+  if(p.alt<15000) return '#9cf58c';
+  if(p.alt<25000) return '#ffd479';
+  return '#ff9d7a';
+}
+function scalePx(){ return (Math.min(W,H)/2-30)/(radius*viewScale); }
+function planePath(s){
+  ctx.beginPath();
+  ctx.moveTo(0,-s); ctx.lineTo(s*.22,-s*.28); ctx.lineTo(s*.95,s*.12);
+  ctx.lineTo(s*.95,s*.42); ctx.lineTo(s*.22,s*.2); ctx.lineTo(s*.16,s*.78);
+  ctx.lineTo(s*.42,s*.98); ctx.lineTo(s*.42,s*1.16); ctx.lineTo(0,s*1.02);
+  ctx.lineTo(-s*.42,s*1.16); ctx.lineTo(-s*.42,s*.98); ctx.lineTo(-s*.16,s*.78);
+  ctx.lineTo(-s*.22,s*.2); ctx.lineTo(-s*.95,s*.42); ctx.lineTo(-s*.95,s*.12);
+  ctx.lineTo(-s*.22,-s*.28); ctx.closePath();
+}
+let sweep=0;
+function frame(){
+  const s=scalePx();
+  ctx.clearRect(0,0,W,H);
+  const g=ctx.createRadialGradient(W/2,H/2,0,W/2,H/2,Math.min(W,H)/2);
+  g.addColorStop(0,'rgba(16,38,72,.55)'); g.addColorStop(1,'rgba(4,7,14,.25)');
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,H);
+  // rings
+  const step=radius<=25?5:radius<=50?10:radius<=75?15:20;
+  ctx.strokeStyle='rgba(110,190,255,.18)'; ctx.lineWidth=1;
+  ctx.font='600 14px ui-sans-serif,system-ui'; ctx.textAlign='left';
+  for(let r=step; r<=radius*viewScale+0.01; r+=step){
+    ctx.beginPath(); ctx.arc(W/2,H/2,r*s,0,Math.PI*2); ctx.stroke();
+    ctx.fillStyle='rgba(140,180,225,.5)'; ctx.fillText(r+' mi', W/2+6, H/2-r*s-6);
+  }
+  // crosshair + cardinals
+  ctx.strokeStyle='rgba(110,190,255,.12)'; ctx.beginPath();
+  ctx.moveTo(W/2,0); ctx.lineTo(W/2,H); ctx.moveTo(0,H/2); ctx.lineTo(W,H/2); ctx.stroke();
+  ctx.fillStyle='rgba(150,195,240,.65)'; ctx.font='700 16px ui-sans-serif,system-ui'; ctx.textAlign='center';
+  ctx.fillText('N',W/2,30); ctx.fillText('S',W/2,H-16);
+  ctx.fillText('E',W-18,H/2+6); ctx.fillText('W',20,H/2+6); ctx.textAlign='left';
+  // sweep
+  sweep=(sweep+0.010)%(Math.PI*2);
+  const sg=ctx.createRadialGradient(W/2,H/2,0,W/2,H/2,Math.min(W,H)/2);
+  sg.addColorStop(0,'rgba(90,220,255,.16)'); sg.addColorStop(1,'rgba(90,220,255,0)');
+  ctx.save(); ctx.translate(W/2,H/2); ctx.rotate(sweep);
+  ctx.beginPath(); ctx.moveTo(0,0); ctx.arc(0,0,Math.min(W,H)/2,-0.55,0); ctx.closePath();
+  ctx.fillStyle=sg; ctx.fill(); ctx.restore();
+  // debug alignment overlay (?debug=1): centre crosshair + 2px edge frame
+  if(DEBUG){
+    ctx.save();
+    ctx.strokeStyle='rgba(255,60,60,0.95)'; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.moveTo(W/2,0); ctx.lineTo(W/2,H); ctx.stroke();
+    ctx.strokeStyle='rgba(60,255,120,0.95)';
+    ctx.beginPath(); ctx.moveTo(0,H/2); ctx.lineTo(W,H/2); ctx.stroke();
+    ctx.strokeStyle='rgba(255,60,255,0.95)';
+    ctx.strokeRect(1,1,W-2,H-2);
+    ctx.restore();
+  }
+  // home
+  ctx.save(); ctx.translate(W/2,H/2);
+  ctx.fillStyle='#5AE0C8'; ctx.beginPath(); ctx.arc(0,0,5,0,Math.PI*2); ctx.fill();
+  ctx.strokeStyle='rgba(90,224,200,.35)'; ctx.lineWidth=1.6;
+  ctx.beginPath(); ctx.arc(0,0,12,0,Math.PI*2); ctx.stroke(); ctx.restore();
+
+  // targets: ease toward the latest reported position (smooth between polls)
+  const list=[...targets.values()];
+  for(const t of list){
+    t.x+=(t.tx-t.x)*0.18; t.y+=(t.ty-t.y)*0.18;
+    t.sx=W/2+t.x*s; t.sy=H/2-t.y*s;
+    t.on = !(t.sx<-40||t.sx>W+40||t.sy<-40||t.sy>H+40);
+  }
+  // glyphs
+  for(const t of list){
+    if(!t.on) continue;
+    const p=t.data, isSel=sel&&sel.hex===p.hex, col=altColor(p);
+    ctx.save(); ctx.translate(t.sx,t.sy); ctx.rotate((p.trk||0)*Math.PI/180);
+    planePath(isSel?11:8.5);
+    ctx.fillStyle=isSel?'#ffffff':col; ctx.shadowColor=col; ctx.shadowBlur=isSel?16:7; ctx.fill();
+    ctx.restore();
+  }
+  // labels: closest first, measured so they never collide
+  const selHex=sel?sel.hex:null;
+  const boxes=[];
+  const overlaps=(b)=>boxes.some(o=>b.x0 < o.x1+4 && b.x1+4 > o.x0 && b.y0 < o.y1+2 && b.y1+2 > o.y0);
+  const byDist=list.filter(t=>t.on).sort((a,b)=>(a.x*a.x+a.y*a.y)-(b.x*b.x+b.y*b.y));
+  for(const t of byDist){
+    const p=t.data, isSel=(selHex!==null && p.hex===selHex);
+    if(!isSel && boxes.length>=30) continue;
+    const alt=p.alt? (p.alt>=18000?'FL'+Math.round(p.alt/100):Math.round(p.alt/100)*100+'ft') : '';
+    const text=(p.cs||p.hex.toUpperCase())+'  '+alt;
+    ctx.font=(isSel?'700 14px':(radius>50?'600 11px':'600 13px'))+' ui-sans-serif,system-ui';
+    const w=ctx.measureText(text).width+6, x0=t.sx+13, y0=t.sy-24, y1=t.sy-6;
+    const box={x0,y0,x1:x0+w,y1};
+    if(!isSel && overlaps(box)) continue;
+    ctx.fillStyle=isSel?'#fff':'rgba(220,236,255,.9)';
+    ctx.fillText(text, x0, t.sy-10);
+    boxes.push(box);
+  }
+  requestAnimationFrame(frame);
+}
+
+// ── picking ─────────────────────────────────────────────────────────────
+cv.addEventListener('click',ev=>{
+  const r=cv.getBoundingClientRect(), mx=ev.clientX-r.left, my=ev.clientY-r.top;
+  let best=null,bd=40;
+  for(const t of targets.values()){
+    if(t.sx==null) continue;
+    const d=Math.hypot(t.sx-mx,t.sy-my); if(d<bd){bd=d;best=t;}
+  }
+  if(best){ sel=best.data; showDetail(best); } else { sel=null; $('detail').style.display='none'; }
+});
+let detailNote='', detailHex=null;
+
+function renderDetail(p){
+  const t=targets.get(p.hex);
+  const x=t?t.tx:0, y=t?t.ty:0;
+  const dist=Math.hypot(x,y), brg=((Math.atan2(x,y)*180/Math.PI)+360)%360;
+  $('dcs').textContent=p.cs||p.hex.toUpperCase();
+  $('dsub').textContent=[p.type,p.reg].filter(Boolean).join(' · ')||detailNote||'looking up…';
+  const rows=[
+    ['Altitude', p.ground?'on ground':Math.round(p.alt).toLocaleString()+' ft'],
+    ['Ground speed', Math.round(p.gs*1.15078).toLocaleString()+' mph'],
+    ['Heading', p.trk!=null?Math.round(p.trk)+'\u00b0':'—'],
+    ['Vertical', (p.vr>0?'+':'')+Math.round(p.vr)+' ft/min'],
+    ['Distance', dist.toFixed(1)+' mi'],
+    ['Bearing', Math.round(brg)+'\u00b0'],
+    ['Squawk', p.sq||'—'],
+    ['Hex', p.hex.toUpperCase()],
+  ];
+  if(p.type_name) rows.unshift(['Type', p.type+' '+p.type_name]);
+  else if(p.type) rows.unshift(['Type', p.type]);
+  if(p.reg) rows.unshift(['Registration', p.reg]);
+  if(p.operator) rows.unshift(['Operator', p.operator]);
+  if(p.airline) rows.unshift(['Airline', p.airline]);
+  if(p.route) rows.unshift(['Route', p.route]);
+  $('dt').innerHTML=rows.map(r=>'<tr><td>'+r[0]+'</td><td>'+r[1]+'</td></tr>').join('');
+}
+
+function showDetail(t){
+  const p=t.data;
+  sel=p; detailNote=''; detailHex=p.hex;
+  renderDetail(p);
+  $('detail').style.display='block';
+  if(p.type&&p.reg) return;              // already enriched
+  const hex=p.hex;
+  // type and registration come from the enrichment endpoint, one lookup per tap
+  fetch('/api/flightradar/detail?hex='+hex+'&cs='+encodeURIComponent(p.cs||''),{cache:'no-store'})
+    .then(r=>r.json())
+    .then(d=>{
+      if(detailHex!==hex||sel!==p) return;
+      if(d.ok){
+        p.type=d.type||p.type; p.type_name=d.type_name||''; p.reg=d.reg||p.reg;
+        p.operator=d.operator||''; p.airline=d.airline||''; p.route=d.route||'';
+        const pos=d.position;
+        if(pos){ if(pos.alt) p.alt=pos.alt; if(pos.gs) p.gs=pos.gs;
+                 if(pos.trk!=null) p.trk=pos.trk; if(pos.vr) p.vr=pos.vr; if(pos.sq) p.sq=pos.sq; }
+        detailNote=d.source?('details via '+d.source):'';
+      } else {
+        detailNote=d.reason||'no extra detail';
+      }
+      renderDetail(p);
+    })
+    .catch(()=>{ detailNote='detail lookup failed'; renderDetail(p); });
+}
+
+cv.addEventListener('wheel',e=>{ viewScale=Math.min(4,Math.max(1,viewScale*(e.deltaY>0?0.92:1.08))); },{passive:true});
+
+// pinch zoom
+let pinch0=null;
+cv.addEventListener('touchstart',e=>{ if(e.touches.length===2) pinch0=Math.hypot(
+  e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY); },{passive:true});
+cv.addEventListener('touchmove',e=>{
+  if(e.touches.length===2&&pinch0){ const d=Math.hypot(
+    e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY);
+    viewScale=Math.min(4,Math.max(1,viewScale*(d/pinch0))); pinch0=d; }
+},{passive:true});
+cv.addEventListener('touchend',()=>{pinch0=null;},{passive:true});
+
+// ── layout self-report (helps verify the wall layout remotely) ───────────
+function reportGeometry(tag){
+  try{
+    const rc=document.getElementById('radiusCtl').getBoundingClientRect();
+    const hb=document.getElementById('home').getBoundingClientRect();
+    fetch('/api/flightradar/client',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({tag:tag,vw:innerWidth,vh:innerHeight,dpr:devicePixelRatio,
+        radiusCtl:{x:Math.round(rc.x),y:Math.round(rc.y),w:Math.round(rc.width),h:Math.round(rc.height)},
+        homeBtn:{x:Math.round(hb.x),y:Math.round(hb.y),w:Math.round(hb.width),h:Math.round(hb.height)},
+        radius:radius})}).catch(()=>{});
+  }catch(e){}
+}
+window.addEventListener('resize',()=>reportGeometry('resize'));
+
+// ── boot ────────────────────────────────────────────────────────────────
+$('rval').textContent=radius+' mi';
+resize(); requestAnimationFrame(frame);
+(async function boot(){
+  while(!(await loadConfig())){
+    await new Promise(r=>setTimeout(r,2000));
+  }
+  if(navSent) return;
+  $('banner').style.display='none';
+  reportGeometry('boot');
+  await poll();
+  if(!navSent && pollTimer===null) pollTimer=setInterval(poll,5000);
+})();
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden){ poll(); } });
+setInterval(()=>{ // keep polling if the tab throttled our interval
+  if(!document.hidden && HOME_LAT!==null && Date.now()-lastOk>9000 && !navSent) poll();
+},7000);
+</script></body></html>

@@ -1,0 +1,11 @@
+{
+  "domain": "flightradar",
+  "name": "Flight Radar",
+  "codeowners": ["@jakepi-bot"],
+  "dependencies": ["http"],
+  "documentation": "https://github.com/jakepi-bot/vaca-flightradar",
+  "issue_tracker": "https://github.com/jakepi-bot/vaca-flightradar/issues",
+  "iot_class": "cloud_polling",
+  "requirements": [],
+  "version": "1.0.0"
+}
